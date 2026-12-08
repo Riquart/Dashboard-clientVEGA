@@ -316,6 +316,60 @@ if PREFIXE:
     app.wsgi_app = DispatcherMiddleware(_racine, {f"/{PREFIXE}": app.wsgi_app})
 
 
+# ── DIAGNOSTIC TEMPORAIRE (à retirer après lecture des logs) ─────────────────
+import threading as _threading
+import time as _time
+
+
+def _diag_lancer():
+    up = os.path.join(DATA_DIR, "source.xlsx")
+    cj = cache_write_path()
+    print(f"[DIAG] DATA_DIR={DATA_DIR}", flush=True)
+    print(f"[DIAG] source.xlsx existe={os.path.exists(up)}", flush=True)
+    if os.path.exists(up):
+        _st = os.stat(up)
+        _mt = _time.strftime("%Y-%m-%d %H:%M:%S UTC", _time.gmtime(_st.st_mtime))
+        print(f"[DIAG] source.xlsx taille={_st.st_size} mtime={_mt}", flush=True)
+    print(f"[DIAG] cache.json existe={os.path.exists(cj)}", flush=True)
+    if os.path.exists(cj):
+        try:
+            with open(cj, "r", encoding="utf-8") as _f:
+                _b = json.load(_f)
+            _labs = _b.get("data", {}).get("Total", {}).get("labels", [])
+            print(f"[DIAG] cache.json hash={_b.get('hash', '')[:24]} semaines={len(_labs)} dernier={_labs[-1] if _labs else None}", flush=True)
+        except Exception as _e:  # noqa: BLE001
+            print(f"[DIAG] cache.json illisible : {_e}", flush=True)
+
+    _lock = os.path.join(DATA_DIR, ".diag.lock")
+    _moi = False
+    try:
+        _fd = os.open(_lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(_fd)
+        _moi = True
+    except FileExistsError:
+        print("[DIAG] parse saute (verrou present, autre worker s'en charge)", flush=True)
+        return
+    try:
+        _t0 = _time.time()
+        try:
+            _d = get_data()
+            _labels = _d.get("Total", {}).get("labels", [])
+            print(f"[DIAG] parse OK en {_time.time() - _t0:.1f}s — {len(_labels)} semaines, dernier={_labels[-1] if _labels else None}", flush=True)
+        except Exception as _e:  # noqa: BLE001
+            import traceback as _tb
+            print(f"[DIAG] parse ERREUR en {_time.time() - _t0:.1f}s : {type(_e).__name__}: {_e}", flush=True)
+            _tb.print_exc()
+    finally:
+        if _moi:
+            try:
+                os.remove(_lock)
+            except OSError:
+                pass
+
+
+_threading.Thread(target=_diag_lancer, daemon=True).start()
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=True)
