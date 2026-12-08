@@ -316,49 +316,29 @@ if PREFIXE:
     app.wsgi_app = DispatcherMiddleware(_racine, {f"/{PREFIXE}": app.wsgi_app})
 
 
-# ── DIAGNOSTIC TEMPORAIRE (structure + parse) ────────────────────────────────
+# ── DIAGNOSTIC TEMPORAIRE (colonne A) ─────────────────────────────────────────
 import threading as _threading
 import time as _time
 
 
 def _diag_lancer():
     up = os.path.join(DATA_DIR, "source.xlsx")
-    print(f"[DIAG2] DATA_DIR={DATA_DIR} fichier existe={os.path.exists(up)}", flush=True)
     try:
         import openpyxl
-        import datetime as _dt
-        _t0 = _time.time()
         wb = openpyxl.load_workbook(up, data_only=True)
-        print(f"[DIAG2] workbook charge en {_time.time() - _t0:.1f}s — sheets={wb.sheetnames}", flush=True)
-        for _n in wb.sheetnames:
-            _ws = wb[_n]
-            print(f"[DIAG2]   sheet {_n!r} max_row={_ws.max_row} max_col={_ws.max_column}", flush=True)
-        if "Données" in wb.sheetnames:
-            _ws = wb["Données"]
-            _cells = []
-            for _c in range(1, 7):
-                _v = _ws.cell(row=1, column=_c).value
-                _cells.append(f"c{_c}={_v!r}({type(_v).__name__})")
-            print(f"[DIAG2] Donnees ligne1: {_cells}", flush=True)
-            for _c in [2, 3, 100, _ws.max_column]:
-                _v = _ws.cell(row=1, column=_c).value
-                print(f"[DIAG2] Donnees ligne1 col{_c}={_v!r}({type(_v).__name__})", flush=True)
-            for _r in [1, 44, 87, 130, 173, 215]:
-                print(f"[DIAG2] Donnees ligne{_r} colA={_ws.cell(row=_r, column=1).value!r}", flush=True)
+        ws = wb["Données"]
+        lignes = []
+        for _r in range(1, 401):
+            _v = ws.cell(row=_r, column=1).value
+            if _v is not None and str(_v).strip():
+                lignes.append(f"{_r}|{str(_v).strip()}")
+        print(f"[DIAG3] colA non vide (rows 1-400, {len(lignes)}):", flush=True)
+        for _l in lignes:
+            print(f"[DIAG3]   {_l}", flush=True)
         wb.close()
     except Exception as _e:  # noqa: BLE001
         import traceback as _tb
-        print(f"[DIAG2] inspection ERREUR : {type(_e).__name__}: {_e}", flush=True)
-        _tb.print_exc()
-    # parse via get_data (cache inclus)
-    try:
-        _t1 = _time.time()
-        _d = get_data()
-        _labels = _d.get("Total", {}).get("labels", [])
-        print(f"[DIAG2] get_data OK en {_time.time() - _t1:.1f}s — {len(_labels)} semaines, dernier={_labels[-1] if _labels else None}", flush=True)
-    except Exception as _e:  # noqa: BLE001
-        import traceback as _tb
-        print(f"[DIAG2] get_data ERREUR : {type(_e).__name__}: {_e}", flush=True)
+        print(f"[DIAG3] ERREUR : {type(_e).__name__}: {_e}", flush=True)
         _tb.print_exc()
 
 
