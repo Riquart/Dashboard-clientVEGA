@@ -316,30 +316,39 @@ if PREFIXE:
     app.wsgi_app = DispatcherMiddleware(_racine, {f"/{PREFIXE}": app.wsgi_app})
 
 
-# ── DIAGNOSTIC TEMPORAIRE (colonne A) ─────────────────────────────────────────
+# ── DIAGNOSTIC TEMPORAIRE (résultat du parse) ─────────────────────────────────
 import threading as _threading
 import time as _time
 
 
 def _diag_lancer():
-    up = os.path.join(DATA_DIR, "source.xlsx")
+    _lock = os.path.join(DATA_DIR, ".diag.lock")
+    _moi = False
     try:
-        import openpyxl
-        wb = openpyxl.load_workbook(up, data_only=True)
-        ws = wb["Données"]
-        lignes = []
-        for _r in range(1, 401):
-            _v = ws.cell(row=_r, column=1).value
-            if _v is not None and str(_v).strip():
-                lignes.append(f"{_r}|{str(_v).strip()}")
-        print(f"[DIAG3] colA non vide (rows 1-400, {len(lignes)}):", flush=True)
-        for _l in lignes:
-            print(f"[DIAG3]   {_l}", flush=True)
-        wb.close()
-    except Exception as _e:  # noqa: BLE001
-        import traceback as _tb
-        print(f"[DIAG3] ERREUR : {type(_e).__name__}: {_e}", flush=True)
-        _tb.print_exc()
+        _fd = os.open(_lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(_fd)
+        _moi = True
+    except FileExistsError:
+        print("[DIAG] parse saute (verrou present)", flush=True)
+        return
+    try:
+        _t0 = _time.time()
+        try:
+            _d = get_data()
+            _labels = _d.get("Total", {}).get("labels", [])
+            _tot = _d.get("Total", {})
+            print(f"[DIAG] parse OK en {_time.time() - _t0:.1f}s — {len(_labels)} semaines, dernier={_labels[-1] if _labels else None}", flush=True)
+            print(f"[DIAG] Total ps_ab={_tot.get('ps_ab_base', [None])[-1]} lic_ab={_tot.get('lic_ab_base', [None])[-1]} ps_na_act={_tot.get('ps_na_act', [None])[-1]}", flush=True)
+        except Exception as _e:  # noqa: BLE001
+            import traceback as _tb
+            print(f"[DIAG] parse ERREUR en {_time.time() - _t0:.1f}s : {type(_e).__name__}: {_e}", flush=True)
+            _tb.print_exc()
+    finally:
+        if _moi:
+            try:
+                os.remove(_lock)
+            except OSError:
+                pass
 
 
 _threading.Thread(target=_diag_lancer, daemon=True).start()

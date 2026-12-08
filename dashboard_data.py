@@ -2,8 +2,14 @@
 Extraction des données du fichier de suivi clientèle (Excel) vers un dict JSON.
 
 La feuille "Données" est organisée en blocs par profession. Chaque bloc commence
-par une ligne d'en-tête (colonne A = nom de la profession, colonnes suivantes = dates),
-puis ~42 lignes d'indicateurs.
+par une ligne d'en-tête (colonne A = nom de la profession, colonnes suivantes =
+dates), puis ~42 lignes d'indicateurs.
+
+La position des blocs n'est PAS fixe : le fichier source évolue (lignes ajoutées,
+découpage EVE/VEGA…). On repère donc les en-têtes dynamiquement : colonne A = nom
+de profession connu, colonne B = date. Les lignes d'indicateurs ont une valeur en
+colonne B (pas une date), et les sections « Récapitulatif » plus bas n'ont pas de
+date en colonne B non plus — on s'arrête après le bloc « Total ».
 
 On extrait, en granularité hebdomadaire (médiane par semaine ISO, robuste aux relevés
 journaliers corrompus), les indicateurs de base et d'activité (connectés sur 30 jours
@@ -15,24 +21,29 @@ import statistics
 
 import openpyxl
 
-# Ligne d'en-tête de chaque bloc dans la feuille "Données"
-BLOCKS = {
-    "Infirmier": 1,
-    "Kiné": 44,
-    "Orthophoniste": 87,
-    "Orthoptiste": 130,
-    "Pédicure-Podologue": 173,
-    "Total": 215,
-}
-PROFS = ["Infirmier", "Kiné", "Orthophoniste", "Orthoptiste", "Pédicure-Podologue"]
-
 # Bornes : on ignore les dates aberrantes (< 2015) et les colonnes futures vides
 LOWER = datetime.datetime(2015, 1, 1)
 # Borne haute large : les colonnes futures vides sont deja ignorees plus bas
-# (une semaine sans aucune valeur "Ps - Abonnes" n'est pas emise). Une date
-# fixe trop proche (ex. 2026-05-25) ignorait silencieusement toutes les
-# donnees plus recentes de l'Excel, d'ou << rien ne change >> apres upload.
+# (une semaine sans aucune valeur "Ps - Abonnes" n'est pas emise).
 CUTOFF = datetime.datetime(2030, 1, 1)
+
+# Noms de profession (normalises, minuscules) -> cle canonique attendue par le front
+PROF_HEADERS = {
+    "infirmier": "Infirmier",
+    "masseur - kinésithérapeute": "Kiné",
+    "masseur - kinesitherapeute": "Kiné",
+    "kiné": "Kiné",
+    "kine": "Kiné",
+    "kinésithérapeute": "Kiné",
+    "orthophoniste": "Orthophoniste",
+    "orthoptiste": "Orthoptiste",
+    "pedi-podo": "Pédicure-Podologue",
+    "pedicure-podologue": "Pédicure-Podologue",
+    "pédicure-podologue": "Pédicure-Podologue",
+    "total": "Total",
+}
+
+PROFS = ["Infirmier", "Kiné", "Orthophoniste", "Orthoptiste", "Pédicure-Podologue"]
 
 METRICS = [
     "ps_ab_base", "ps_na_base", "lic_ab_base", "lic_na_base",
@@ -40,12 +51,40 @@ METRICS = [
 ]
 
 
-def _block_ranges():
-    hrs = list(BLOCKS.values())
+def _norm(v):
+    return str(v).strip().lower()
+
+
+def _trouver_blocs(ws):
+    """Repère les blocs par profession en scannant la colonne A, de haut en bas."""
+    blocs = {}  # cle canonique -> ligne d'en-tête
+    for r in range(1, ws.max_row + 1):
+        cle = PROF_HEADERS.get(_norm(ws.cell(row=r, column=1).value))
+        if cle is None:
+            continue
+        b = ws.cell(row=r, column=2).value
+        if isinstance(b, datetime.datetime):
+            blocs[cle] = r
+            if cle == "Total":
+                break
+    return blocs
+
+
+def _plages(ws):
+    """Lignes (debut, fin) de chaque bloc, à partir des en-têtes détectés."""
+    blocs = _trouver_blocs(ws)
     ranges = {}
-    for i, (name, hr) in enumerate(BLOCKS.items()):
-        end = (hrs[i + 1] - 2) if i + 1 < len(hrs) else hr + 41
-        ranges[name] = (hr, end)
+    lignes = sorted(blocs.values())
+    if not lignes:
+        return ranges
+    dernier = max(lignes)
+    for cle, hr in blocs.items():
+        if hr == dernier:
+            fin = hr + 60
+        else:
+            nxt = min(x for x in lignes if x > hr)
+            fin = nxt - 2  # ligne vide entre deux blocs
+        ranges[cle] = (hr, fin)
     return ranges
 
 
@@ -81,7 +120,7 @@ def extract(xlsx_path, sheet="Données"):
     """Lit le fichier Excel et renvoie un dict {profession: {labels, <metrics>}}."""
     wb = openpyxl.load_workbook(xlsx_path, data_only=True)
     ws = wb[sheet]
-    ranges = _block_ranges()
+    ranges = _plages(ws)
     data = {}
 
     for name, (hr, end) in ranges.items():
@@ -116,13 +155,14 @@ def extract(xlsx_path, sheet="Données"):
     wb.close()
 
     # Cohérence : Total = somme des 5 professions quand toutes présentes
-    L = data["Total"]["labels"]
-    for m in METRICS:
-        for i in range(len(L)):
-            vals = [data[p][m][i] for p in PROFS
-                    if i < len(data[p][m]) and data[p][m][i] is not None]
-            if len(vals) == len(PROFS):
-                data["Total"][m][i] = round(sum(vals))
+    if "Total" in data:
+        L = data["Total"]["labels"]
+        for m in METRICS:
+            for i in range(len(L)):
+                vals = [data[p][m][i] for p in PROFS
+                        if p in data and i < len(data[p][m]) and data[p][m][i] is not None]
+                if len(vals) == len(PROFS):
+                    data["Total"][m][i] = round(sum(vals))
 
     return data
 
@@ -132,9 +172,10 @@ if __name__ == "__main__":
     import sys
     path = sys.argv[1] if len(sys.argv) > 1 else "data/source.xlsx"
     d = extract(path)
-    L = d["Total"]["labels"]
-    print(f"Semaines : {len(L)} ({L[0]} -> {L[-1]})")
-    n = -1
-    s = d["Total"]
-    print(f"Total — non-abonnés actifs : {s['ps_na_act'][n]} / base {s['ps_na_base'][n]}")
+    if "Total" in d:
+        L = d["Total"]["labels"]
+        print(f"Semaines : {len(L)} ({L[0]} -> {L[-1]})")
+        n = -1
+        s = d["Total"]
+        print(f"Total — non-abonnés actifs : {s['ps_na_act'][n]} / base {s['ps_na_base'][n]}")
     print(json.dumps(d, ensure_ascii=False)[:200], "...")
