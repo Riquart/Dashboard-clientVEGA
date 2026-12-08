@@ -316,45 +316,6 @@ if PREFIXE:
     app.wsgi_app = DispatcherMiddleware(_racine, {f"/{PREFIXE}": app.wsgi_app})
 
 
-# ── DIAGNOSTIC TEMPORAIRE (résultat du parse) ─────────────────────────────────
-import threading as _threading
-import time as _time
-
-
-def _diag_lancer():
-    _lock = os.path.join(DATA_DIR, ".diag.lock")
-    _moi = False
-    try:
-        _fd = os.open(_lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(_fd)
-        _moi = True
-    except FileExistsError:
-        print("[DIAG] parse saute (verrou present)", flush=True)
-        return
-    try:
-        _t0 = _time.time()
-        try:
-            _d = get_data()
-            _labels = _d.get("Total", {}).get("labels", [])
-            _tot = _d.get("Total", {})
-            print(f"[DIAG] parse OK en {_time.time() - _t0:.1f}s — {len(_labels)} semaines, dernier={_labels[-1] if _labels else None}", flush=True)
-            _dernier = lambda s: (s or [None])[-1]
-            print(f"[DIAG] Total ps_ab={_dernier(_tot.get('ps_ab_base'))} lic_ab={_dernier(_tot.get('lic_ab_base'))} ps_na_act={_dernier(_tot.get('ps_na_act'))}", flush=True)
-        except Exception as _e:  # noqa: BLE001
-            import traceback as _tb
-            print(f"[DIAG] parse ERREUR en {_time.time() - _t0:.1f}s : {type(_e).__name__}: {_e}", flush=True)
-            _tb.print_exc()
-    finally:
-        if _moi:
-            try:
-                os.remove(_lock)
-            except OSError:
-                pass
-
-
-_threading.Thread(target=_diag_lancer, daemon=True).start()
-
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=True)
