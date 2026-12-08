@@ -72,7 +72,7 @@ _cache = {}
 # change (ex. CUTOFF avancee), pour invalider les caches disque generes
 # avec l'ancienne logique (sinon un cache.json encore valide en MD5 mais
 # parse avec l'ancien CUTOFF serait resservi tel quel).
-CACHE_VERSION = "2"
+CACHE_VERSION = "3"
 
 
 def active_xlsx():
@@ -338,7 +338,8 @@ def _diag_lancer():
             _labels = _d.get("Total", {}).get("labels", [])
             _tot = _d.get("Total", {})
             print(f"[DIAG] parse OK en {_time.time() - _t0:.1f}s — {len(_labels)} semaines, dernier={_labels[-1] if _labels else None}", flush=True)
-            print(f"[DIAG] Total ps_ab={_tot.get('ps_ab_base', [None])[-1]} lic_ab={_tot.get('lic_ab_base', [None])[-1]} ps_na_act={_tot.get('ps_na_act', [None])[-1]}", flush=True)
+            _dernier = lambda s: (s or [None])[-1]
+            print(f"[DIAG] Total ps_ab={_dernier(_tot.get('ps_ab_base'))} lic_ab={_dernier(_tot.get('lic_ab_base'))} ps_na_act={_dernier(_tot.get('ps_na_act'))}", flush=True)
         except Exception as _e:  # noqa: BLE001
             import traceback as _tb
             print(f"[DIAG] parse ERREUR en {_time.time() - _t0:.1f}s : {type(_e).__name__}: {_e}", flush=True)
